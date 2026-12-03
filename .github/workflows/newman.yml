@@ -58,6 +58,7 @@ jobs:
     name: Publish HTML report to GitHub Pages
     needs: newman
     if: >-
+      always() &&
       github.ref == 'refs/heads/main' &&
       (needs.newman.result == 'success' || needs.newman.result == 'failure')
     runs-on: ubuntu-latest
