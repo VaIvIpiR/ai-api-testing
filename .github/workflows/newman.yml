@@ -7,14 +7,183 @@ on:
     paths:
       - "collections/**"
       - ".github/workflows/newman.yml"
+  schedule:
+    # Every Monday at 07:00 UTC
+    - cron: "0 7 * * 1"
   workflow_dispatch:
+    inputs:
+      jira_gate:
+        description: "Run Jira gate check (api-testing + Ready for QA)"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
 
+env:
+  JIRA_BASE_URL: https://vaivipir1.atlassian.net
+  JIRA_PROJECT_KEY: SCRUM
+  JIRA_LABEL: api-testing
+  JIRA_STATUS: Ready for QA
+
 jobs:
+  jira-gate:
+    name: Check Jira gate (Ready for QA)
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && inputs.jira_gate == true)
+    runs-on: ubuntu-latest
+    outputs:
+      should_run: ${{ steps.check.outputs.should_run }}
+      issue_count: ${{ steps.check.outputs.issue_count }}
+
+    steps:
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Authenticate and query Jira tickets
+        id: check
+        env:
+          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+        run: |
+          node - <<'EOF'
+          const fs = require("fs");
+
+          async function main() {
+            const baseUrl = process.env.JIRA_BASE_URL.replace(/\/+$/, "");
+            const email = (process.env.JIRA_EMAIL || "").trim();
+            const token = (process.env.JIRA_API_TOKEN || "").trim();
+            const project = process.env.JIRA_PROJECT_KEY;
+            const label = process.env.JIRA_LABEL;
+            const status = process.env.JIRA_STATUS;
+            const summaryFile = process.env.GITHUB_STEP_SUMMARY;
+            const outputFile = process.env.GITHUB_OUTPUT;
+
+            if (!email || !token) {
+              const msg = "Missing required secrets: JIRA_EMAIL and/or JIRA_API_TOKEN must be configured.";
+              fs.appendFileSync(summaryFile, `### Jira Gate Failed\n\n**Error:** ${msg}\n`);
+              console.error("::error::" + msg);
+              process.exit(1);
+            }
+
+            const authHeader = "Basic " + Buffer.from(`${email}:${token}`).toString("base64");
+            const headers = {
+              "Authorization": authHeader,
+              "Accept": "application/json",
+              "Content-Type": "application/json"
+            };
+
+            // 1. Verify real authentication via /rest/api/3/myself
+            const myselfRes = await fetch(`${baseUrl}/rest/api/3/myself`, { headers });
+            const myselfText = await myselfRes.text();
+
+            if (!myselfRes.ok) {
+              const msg = `Jira authentication failed at /rest/api/3/myself (HTTP ${myselfRes.status}): ${myselfText}`;
+              fs.appendFileSync(summaryFile, `### Jira Gate Failed\n\n**Error:** ${msg}\n`);
+              console.error("::error::" + msg);
+              process.exit(1);
+            }
+
+            let myself;
+            try {
+              myself = JSON.parse(myselfText);
+            } catch {
+              console.error("::error::Invalid JSON response from /rest/api/3/myself");
+              process.exit(1);
+            }
+
+            if (!myself.accountId || !myself.displayName) {
+              const msg = "Jira /rest/api/3/myself did not return a valid authenticated user (possible anonymous 200 response).";
+              fs.appendFileSync(summaryFile, `### Jira Gate Failed\n\n**Error:** ${msg}\n`);
+              console.error("::error::" + msg);
+              process.exit(1);
+            }
+
+            console.log(`Authenticated in Jira as: ${myself.displayName} (${myself.emailAddress || email}, accountId: ${myself.accountId})`);
+
+            // 2. Search tickets via /rest/api/3/search/jql
+            const jql = `project = ${project} AND labels = "${label}" AND status = "${status}" ORDER BY key ASC`;
+            console.log(`Running JQL: ${jql}`);
+
+            const searchRes = await fetch(`${baseUrl}/rest/api/3/search/jql`, {
+              method: "POST",
+              headers,
+              body: JSON.stringify({
+                jql,
+                fields: ["summary", "status", "labels"],
+                maxResults: 50
+              })
+            });
+
+            const searchText = await searchRes.text();
+            if (!searchRes.ok) {
+              const msg = `Jira JQL search failed (HTTP ${searchRes.status}): ${searchText}`;
+              fs.appendFileSync(summaryFile, `### Jira Gate Failed\n\n**JQL:** \`${jql}\`\n\n**Error:** ${msg}\n`);
+              console.error("::error::" + msg);
+              process.exit(1);
+            }
+
+            const searchData = JSON.parse(searchText);
+            const issues = Array.isArray(searchData.issues) ? searchData.issues : [];
+            const shouldRun = issues.length > 0;
+
+            console.log(`Matching Jira tickets found: ${issues.length}`);
+            for (const issue of issues) {
+              console.log(`- ${issue.key}: ${issue.fields.summary} [${issue.fields.status?.name}]`);
+            }
+
+            // Write outputs for downstream jobs
+            fs.appendFileSync(outputFile, `should_run=${shouldRun}\n`);
+            fs.appendFileSync(outputFile, `issue_count=${issues.length}\n`);
+
+            // Write rich run summary
+            const lines = [
+              "### Jira Gate Check",
+              "",
+              `- **Authenticated as:** ${myself.displayName} (\`${myself.emailAddress || email}\`)`,
+              `- **JQL:** \`${jql}\``,
+              `- **Matching tickets found:** **${issues.length}**`,
+              `- **Decision:** ${shouldRun ? "Proceed with Newman API regression" : "Skip Newman regression (no tickets in Ready for QA)"}`,
+              ""
+            ];
+
+            if (issues.length > 0) {
+              lines.push("| Key | Summary | Status | Labels |");
+              lines.push("| :--- | :--- | :--- | :--- |");
+              for (const issue of issues) {
+                const key = issue.key;
+                const url = `${baseUrl}/browse/${key}`;
+                const title = (issue.fields.summary || "").replace(/\|/g, "\\|");
+                const st = issue.fields.status?.name || "";
+                const lbls = (issue.fields.labels || []).join(", ");
+                lines.push(`| [${key}](${url}) | ${title} | ${st} | ${lbls} |`);
+              }
+              lines.push("");
+            }
+
+            fs.appendFileSync(summaryFile, lines.join("\n"));
+          }
+
+          main().catch((err) => {
+            console.error("::error::" + err.message);
+            process.exit(1);
+          });
+          EOF
+
   newman:
     name: Run Petstore API regression
+    needs: jira-gate
+    if: >-
+      always() &&
+      !cancelled() &&
+      (
+        needs.jira-gate.result == 'skipped' ||
+        (needs.jira-gate.result == 'success' && needs.jira-gate.outputs.should_run == 'true')
+      )
     runs-on: ubuntu-latest
 
     steps:
@@ -69,6 +238,7 @@ jobs:
     needs: newman
     if: >-
       always() &&
+      !cancelled() &&
       github.ref == 'refs/heads/main' &&
       (needs.newman.result == 'success' || needs.newman.result == 'failure')
     runs-on: ubuntu-latest
