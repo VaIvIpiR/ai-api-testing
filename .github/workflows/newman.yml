@@ -38,6 +38,10 @@ jobs:
             --reporter-htmlextra-export reports/index.html \
             --reporter-htmlextra-title "Swagger Petstore v3 — API Regression Report"
 
+      - name: Verify generated reports
+        if: always()
+        run: ls -la results reports
+
       - name: Upload JSON report artifact
         if: always()
         uses: actions/upload-artifact@v4
@@ -54,6 +58,12 @@ jobs:
           path: reports/index.html
           if-no-files-found: warn
 
+      - name: Upload Pages artifact
+        if: always() && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: reports
+
   publish-report:
     name: Publish HTML report to GitHub Pages
     needs: newman
@@ -64,6 +74,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
       pages: write
       id-token: write
     environment:
@@ -71,19 +82,8 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
 
     steps:
-      - name: Download HTML report artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: newman-html-report
-          path: reports
-
       - name: Setup Pages
         uses: actions/configure-pages@v5
-
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: reports
 
       - name: Deploy to GitHub Pages
         id: deployment
