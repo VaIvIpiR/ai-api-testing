@@ -34,3 +34,13 @@ newman run collections/petstore-collection.json \
   --reporters cli,json \
   --reporter-json-export results/newman-report.json
 ```
+
+
+
+## CI/CD & Live HTML Report
+The GitHub Actions workflow `.github/workflows/newman.yml` (**API regression (Newman)**):
+- Runs automatically on pushes to `main` (when `collections/**` or `.github/workflows/newman.yml` changes) and manually via `workflow_dispatch`.
+- Executes the collection with **Node.js 20**, **Newman 6**, and **newman-reporter-htmlextra**.
+- Uploads both JSON (`newman-json-report`) and HTML (`newman-html-report`) artifacts on every run.
+- Publishes the latest HTML report to GitHub Pages even if assertions fail:
+  **https://vaivipir.github.io/ai-api-testing/**
