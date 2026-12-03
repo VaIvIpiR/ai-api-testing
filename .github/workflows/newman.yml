@@ -9,6 +9,9 @@ on:
       - ".github/workflows/newman.yml"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   newman:
     name: Run Petstore API regression
@@ -23,15 +26,17 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Install Newman 6
-        run: npm install -g newman@6
+      - name: Install Newman 6 and HTML reporter
+        run: npm install -g newman@6 newman-reporter-htmlextra
 
       - name: Run Newman collection
         run: |
-          mkdir -p results
+          mkdir -p results reports
           newman run collections/petstore-collection.json \
-            --reporters cli,json \
-            --reporter-json-export results/newman-report.json
+            --reporters cli,json,htmlextra \
+            --reporter-json-export results/newman-report.json \
+            --reporter-htmlextra-export reports/index.html \
+            --reporter-htmlextra-title "Swagger Petstore v3 — API Regression Report"
 
       - name: Upload JSON report artifact
         if: always()
@@ -40,3 +45,45 @@ jobs:
           name: newman-json-report
           path: results/newman-report.json
           if-no-files-found: warn
+
+      - name: Upload HTML report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: newman-html-report
+          path: reports/index.html
+          if-no-files-found: warn
+
+  publish-report:
+    name: Publish HTML report to GitHub Pages
+    needs: newman
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (needs.newman.result == 'success' || needs.newman.result == 'failure')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Download HTML report artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: newman-html-report
+          path: reports
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: reports
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
