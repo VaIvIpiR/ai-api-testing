@@ -1,0 +1,36 @@
+# AI API Testing — Swagger Petstore v3 Regression
+
+Automated end-to-end CRUD API regression suite for the public **Swagger Petstore v3** API (`https://petstore3.swagger.io/api/v3`).
+
+## What Is Covered
+The Postman v2.1 collection (`collections/petstore-collection.json`) executes a self-contained CRUD lifecycle with dynamically generated test data (`petId`, `petName`, `photoUrl`) and cleans up after itself:
+
+1. **Create Pet** (`POST /pet`) — generates a unique `petId` in pre-request script, creates a new pet, validates status 200, JSON schema, and payload consistency.
+2. **Get Pet (After Create)** (`GET /pet/{petId}`) — retrieves the created pet and verifies persistence.
+3. **Update Pet** (`PUT /pet`) — updates `name` and `status` (`available` -> `pending`), validates response schema and updated fields.
+4. **Get Pet (After Update)** (`GET /pet/{petId}`) — verifies that updates were persisted.
+5. **Delete Pet** (`DELETE /pet/{petId}`) — deletes the created test record and verifies confirmation response.
+6. **Verify Deletion** (`GET /pet/{petId}`) — verifies HTTP 404 (`Pet not found`).
+
+## Repository Structure
+```text
+.
+├── collections/
+│   └── petstore-collection.json   # Postman v2.1 CRUD collection
+├── results/
+│   └── .gitkeep                   # JSON Newman run outputs (ignored in git)
+├── reports/
+│   └── .gitkeep                   # HTML Newman reports (ignored in git)
+├── .gitignore
+└── README.md
+```
+
+## How to Run Locally
+Requires Node.js 20+ and Newman 6:
+
+```bash
+npm install -g newman@6
+newman run collections/petstore-collection.json \
+  --reporters cli,json \
+  --reporter-json-export results/newman-report.json
+```
