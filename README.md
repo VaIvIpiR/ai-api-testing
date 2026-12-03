@@ -44,3 +44,12 @@ The GitHub Actions workflow `.github/workflows/newman.yml` (**API regression (Ne
 - Uploads both JSON (`newman-json-report`) and HTML (`newman-html-report`) artifacts on every run.
 - Publishes the latest HTML report to GitHub Pages even if assertions fail:
   **https://vaivipir.github.io/ai-api-testing/**
+
+
+## Weekly Schedule & Jira Gate
+The workflow runs automatically every **Monday at 07:00 UTC** (`cron: "0 7 * * 1"`), gated by Jira Cloud (`https://vaivipir1.atlassian.net`, project `SCRUM`):
+- The `jira-gate` job verifies authentication via `/rest/api/3/myself` (fails loudly if secrets are missing or authentication is invalid) and queries `/rest/api/3/search/jql` for tickets with label `api-testing` in status `Ready for QA`.
+- If matching tickets are found, they are listed with links in the GitHub Actions run summary and Newman regression runs followed by GitHub Pages publication.
+- If no matching tickets exist, both `newman` and `publish-report` are skipped.
+- Pushes to `main` and manual runs with `jira_gate = false` bypass Jira and run regression directly; manual runs with `jira_gate = true` test the full Jira gate logic.
+- Required repository secrets: `JIRA_EMAIL` (Atlassian account email) and `JIRA_API_TOKEN` (classic API token without scopes).
